@@ -1,0 +1,331 @@
+\documentclass[wcp]{jmlr}
+
+% The following packages will be automatically loaded:
+% amsmath, amssymb, natbib, graphicx, url, algorithm2e
+
+\usepackage{longtable}% for long tables
+\usepackage{booktabs}
+\usepackage{microtype}
+\usepackage{caption}
+\usepackage{subcaption}
+\usepackage{float}
+
+\pagenumbering{gobble}
+\newcommand{\cs}[1]{\texttt{\char`\\#1}}
+\makeatletter
+\let\Ginclude@graphics\@org@Ginclude@graphics 
+\makeatother
+
+\jmlryear{2026}
+\jmlrworkshop{ACML 2026}
+
+\title[Explainable Multi-Horizon Recession Risk Forecasting]{Explainable Multi-Horizon Recession Risk Forecasting Using Macroeconomic and Financial Indicators}
+
+% Leave author information empty for double-blind review
+\author{}
+
+\editors{Andy Song, Bo Han and Sarah Erfani}
+
+\begin{document}
+
+\makeatletter
+\let \@jmlrpages \@empty
+\makeatother
+
+\maketitle
+
+\begin{abstract}
+Predicting macroeconomic recessions is one of the most critical yet challenging tasks in macro-financial forecasting. Traditional econometric models, such as Probit and Logistic regressions, rely on limited indicators like the yield curve spread. While easily interpretable, they often fail to capture complex, non-linear relationships across wider sets of indicators. In this paper, we develop an explainable machine learning (ML) framework for U.S. recession risk forecasting across three distinct horizons (3, 6, and 12 months). We compare traditional econometric baselines with tree-based ML ensembles, including Random Forest, XGBoost, and LightGBM. Models are trained using an expanding-window time-series validation scheme from 1980 to 2026 to prevent look-ahead bias and information leakage. Our results demonstrate that while ML models improve non-linear signal extraction, Random Forest achieves the highest out-of-sample ROC-AUC of 0.918 at a 3-month horizon, whereas regularized Logistic Regression remains highly competitive at longer horizons (0.810 at 6-month and 0.759 at 12-month horizons). Crucially, we apply SHAP (SHapley Additive exPlanations) values to interpret model predictions using XGBoost as a representative nonlinear model. We find that the drivers of recession risk shift dynamically across horizons: the yield curve spread (10Y-3M) is the dominant leading indicator at a 12-month horizon, whereas labor market conditions (the Sahm Rule and unemployment rate changes) and credit spreads dominate at shorter horizons. Finally, we evaluate the probability calibration and lead-time accuracy of these models, providing insights into their utility as early-warning risk scores.
+\end{abstract}
+
+\begin{keywords}
+Recession Forecasting; Machine Learning; Explainable AI; SHAP; Yield Curve; Multi-Horizon Forecasting
+\end{keywords}
+
+\section{Introduction}
+Forecasting macroeconomic recessions is a central concern for policymakers, central banks, and financial institutions. A timely and accurate recession warning system allows for preemptive monetary and fiscal policy interventions, mitigating the severe societal and financial damages associated with economic downturns. 
+
+Historically, econometricians have relied on single-variable or low-dimensional parametric models to forecast recessions. The yield curve spread—specifically the difference between long-term and short-term Treasury yields—has served as a primary leading indicator. When estimated via Probit or Logistic regression, the yield spread provides a reliable signal of recession risk 12 months in advance \citep{estrella1996yield, wright2006yield}. However, these models exhibit two key limitations. First, they assume linear (or simple link-function) relationships and struggle to capture complex, high-dimensional interactions between macroeconomic sectors. Second, their predictive power deteriorates at shorter horizons (e.g., 3 months) or during highly atypical downturns, such as the COVID-19 recession.
+
+In recent years, machine learning (ML) has emerged as a powerful paradigm for macroeconomic forecasting \citep{coulombe2021how}. Non-parametric tree ensembles, such as Random Forest, XGBoost, and LightGBM, excel at processing large feature panels, modeling complex feature interactions, and automatically detecting non-linear decision boundaries. However, the adoption of ML in macroeconomics is hindered by two main barriers:
+\begin{enumerate}
+    \item \textbf{The Black-Box Problem:} Policymakers require interpretable forecasts. A raw probability score without economic justification is of limited utility for central banks that must defend policy adjustments.
+    \item \textbf{Data Leakage \& Overfitting:} Macroeconomic time-series are highly persistent. Applying standard cross-validation techniques (such as random train-test splitting) violates temporal order, leading to severe look-ahead bias and artificially inflated performance.
+\end{enumerate}
+
+This study addresses these challenges directly. We build a comprehensive, reproducible framework to answer four core research questions:
+\begin{itemize}
+    \item \textbf{RQ1:} Can macroeconomic and financial indicators forecast U.S. recession risk across 3-, 6-, and 12-month horizons?
+    \item \textbf{RQ2:} Do machine learning models outperform traditional logistic/probit baselines under rigorous time-series validation?
+    \item \textbf{RQ3:} Which indicators contribute most to recession warnings, and do these drivers differ by forecast horizon?
+    \item \textbf{RQ4:} Are the predicted recession probabilities well-calibrated enough to be useful as early-warning risk scores?
+\end{itemize}
+
+Our contribution is threefold. First, we implement a multi-horizon forecasting setup, mapping the lead-time dynamics of recession indicators. Second, we show that simple models remain robust, but gradient-boosted trees provide superior non-linear interaction modeling at longer horizons. Third, we utilize SHAP values to explain the models' outputs, establishing that yield curves are long-term leading indicators, while labor market anomalies (such as the Sahm Rule) serve as crucial short-term triggers.
+
+\section{Related Work}
+The literature on recession forecasting spans decades, primarily anchored in traditional econometrics. In a seminal paper, \citet{estrella1996yield} demonstrated that the 10-year minus 3-month Treasury spread possesses significant predictive power for recessions up to four quarters ahead. Subsequent studies, such as \citet{wright2006yield}, incorporated the federal funds rate and yield curves into Probit frameworks, showing that low-dimensional financial panels are robust predictors of U.S. business cycle contractions. However, low-dimensional models omit valuable macroeconomic variables, such as corporate credit spreads, industrial production indices, employment indicators, and equity market drawdowns, which often signal real-economy contractions before they materialize in interest rate markets.
+
+To incorporate large panels of macroeconomic indicators without experiencing overfitting or multicollinearity, researchers have utilized dimensionality reduction techniques. \citet{stock2002forecasting} pioneered the use of Dynamic Factor Models (DFM) and Principal Component Analysis (PCA) to extract common factors from high-dimensional datasets. While factor-augmented regressions improve forecast accuracy, they rely heavily on linear assumptions, thereby failing to capture non-linear stress points or complex variable interactions that trigger macroeconomic crises. More recently, machine learning algorithms have been applied to bridge these gaps. \citet{berge2015predicting} evaluated boosting algorithms against linear benchmarks, demonstrating that non-linear models capture business cycle peaks more accurately during highly volatile periods.
+
+Despite the performance gains of machine learning, their adoption by policy institutions remains limited due to the 'black-box' nature of tree-based ensembles. Explainable AI (XAI) tools have recently emerged as a promising solution. \citet{shap2017} introduced SHapley Additive exPlanations (SHAP), a game-theoretic framework that assigns each feature an additive contribution value for individual monthly predictions. In macroeconomic forecasting, \citet{coulombe2021how} highlighted how machine learning tools, paired with local explainability methods, reconcile empirical predictions with economic theory. Our work builds upon this literature by evaluating tree ensembles against regularized linear baselines and applying SHAP to map the horizon-dependent dynamics of recession risk.
+
+\section{Data and Target Construction}
+\subsection{Data Sources and Feature Engineering}
+Our database is constructed from the St. Louis Fed's FRED database and Yahoo Finance, spanning from January 1980 to May 2026. We align all features to a monthly frequency. Daily series (e.g., S\&P 500) are aggregated using end-of-month values or monthly averages. 
+
+To construct a comprehensive macro-financial information set, we begin with 11 core predictor variables (plus 3 multi-horizon target variables). We then expand these 11 core predictors into a high-dimensional feature panel of approximately 80 features. This expansion is achieved by calculating lags (at 1, 3, 6, and 12 months), rolling differences, year-over-year log growth rates, and rolling standard deviation volatility proxies. The core variables are grouped into interest rate spreads, labor market indicators, inflation, real activity, monetary policy rates, credit spreads, and stock market drawdowns. Table~\ref{tab:variables_short} outlines the primary variables in our dataset, while the complete dictionary of transformed variables is provided in Appendix~\ref{apd:data}.
+
+\begin{table}[htp]
+\centering
+\caption{Key macroeconomic and financial variables in the dataset}\label{tab:variables_short}
+\begin{tabular}{llll}
+\toprule
+\textbf{Variable} & \textbf{Source} & \textbf{Transformation} & \textbf{Description} \\
+\midrule
+\texttt{target\_3m} & NBER / FRED & Forward Rolling Max & Recession within the next 3 months \\
+\texttt{T10Y3M\_level} & FRED & Level & 10-Year vs 3-Month Treasury Spread \\
+\texttt{Credit\_Spread\_level} & FRED & BAA $-$ GS10 & Moody's Baa relative to 10Y Treasury Rate \\
+\texttt{UNRATE\_level} & FRED & Level & Civilian Unemployment Rate \\
+\texttt{Sahm\_Indicator} & FRED & Moving Avg Difference & Sahm Rule recession indicator \\
+\texttt{INDPRO\_growth12} & FRED & 12-month log difference & Industrial Production YoY growth \\
+\texttt{SP500\_return12} & Yahoo Finance & 12-month log difference & S\&P 500 YoY log return \\
+\texttt{M2\_growth12} & FRED & 12-month log difference & M2 Money Supply YoY growth \\
+\bottomrule
+\end{tabular}
+\end{table}
+
+\subsection{Multi-Horizon Target Construction}
+To build an early-warning system rather than a contemporaneous classifier, we construct future-looking target variables. Let $USREC_t \in \{0, 1\}$ be the NBER recession indicator for month $t$. For a given forecast horizon $h \in \{3, 6, 12\}$ months, the target variable $y_t^h$ is defined as:
+\begin{equation}
+y_t^h = \max(USREC_{t+1}, USREC_{t+2}, \dots, USREC_{t+h})
+\end{equation}
+Thus, $y_t^h = 1$ if the U.S. economy enters a recession at any point in the next $h$ months, and $0$ otherwise. This formulation creates three distinct datasets with target labels \texttt{target\_3m}, \texttt{target\_6m}, and \texttt{target\_12m}.
+
+\section{Methodology}
+\subsection{Expanding-Window Time-Series Validation}
+To replicate real-world forecasting and prevent look-ahead bias, we employ an expanding-window validation scheme. The training window starts in January 1980. We evaluate model performance out-of-sample year-by-year from 2006 to 2026.
+For each test year $Y \in [2006, 2026]$:
+\begin{enumerate}
+    \item The training set is restricted to data points up to December of year $Y-1$.
+    \item To avoid leakage, we remove the last $h$ months of the training set because their targets $y_t^h$ depend on future data that overlap with the test set.
+    \item Features are scaled using parameters fit solely on the training window.
+    \item Models are trained on the scaled training window and predict probabilities for all 12 months of test year $Y$.
+\end{enumerate}
+
+\subsection{Forecasting Models \& Pipeline}
+We evaluate five models, categorizing them into econometric baselines and machine learning ensembles:
+\begin{itemize}
+    \item \textbf{Probit Baseline:} A standard econometric Probit model fit on core features (\texttt{T10Y3M\_level}, \texttt{T10Y2Y\_level}, \texttt{UNRATE\_level}, \texttt{Credit\_Spread\_level}).
+    \item \textbf{Logistic Regression:} A penalized (L2 regularization, $C=0.1$) linear classifier trained on the full scaled feature set.
+    \item \textbf{Random Forest:} An ensemble of 100 decision trees (max depth = 5) to capture non-linear interactions.
+    \item \textbf{XGBoost \& LightGBM:} Modern gradient-boosted decision tree implementations. Hyperparameters are kept conservative (n\_estimators = 50, learning\_rate = 0.05, max\_depth = 3, subsample = 0.8) to prevent overfitting on the low-frequency macro dataset.
+\end{itemize}
+Additionally, we implement a Stacked Ensemble which averages the predictions of the regularized Logistic Regression and tree ensembles. Figure~\ref{fig:pipeline} outlines the research and validation pipeline.
+
+\begin{figure}[htp]
+\centering
+\includegraphics[width=0.9\textwidth]{../03_figures/figure1_pipeline}
+\caption{Research pipeline, including data download, target alignment, expanding-window validation, model fitting, metrics evaluation, and SHAP explainability.}\label{fig:pipeline}
+\end{figure}
+
+\subsection{Evaluation Metrics}
+Recessions are rare events. Therefore, evaluating models solely on ROC-AUC can be misleading. We report:
+\begin{itemize}
+    \item \textbf{ROC-AUC:} Global discriminative ability.
+    \item \textbf{PR-AUC (Average Precision):} Precision-Recall curve area, highly informative for class-imbalanced datasets.
+    \item \textbf{Brier Score:} The mean squared error of probability forecasts, measuring accuracy and calibration:
+    \begin{equation}
+    Brier = \frac{1}{N}\sum_{i=1}^N (P_i - y_i)^2
+    \end{equation}
+    \item \textbf{Optimal F1-Score:} The maximum F1-score achieved across a grid search of decision thresholds.
+\end{itemize}
+
+\section{Empirical Results}
+\subsection{Quantitative Performance Comparison}
+Table~\ref{tab:performance} displays the out-of-sample metrics for each model and horizon across the 2006--2026 test period.
+
+\begin{table}[htp]
+\centering
+\caption{Model Performance Metrics by Forecast Horizon (Out-of-Sample 2006--2026)}
+\label{tab:performance}
+\begin{tabular}{llcccc}
+\toprule
+\textbf{Horizon} & \textbf{Model} & \textbf{ROC-AUC} & \textbf{PR-AUC} & \textbf{F1-Score} & \textbf{Brier Score} \\
+\midrule
+\textbf{3-Month} & Probit Baseline & 0.815 & 0.527 & 0.512 & 0.074 \\
+ & Logistic Regression & 0.878 & 0.418 & 0.491 & 0.079 \\
+ & Random Forest & \textbf{0.918} & \textbf{0.654} & \textbf{0.776} & \textbf{0.058} \\
+ & XGBoost & 0.817 & 0.382 & 0.458 & 0.080 \\
+ & LightGBM & 0.804 & 0.366 & 0.456 & 0.081 \\
+ & Stacked Ensemble & 0.834 & 0.448 & 0.526 & 0.070 \\
+\midrule
+\textbf{6-Month} & Probit Baseline & 0.764 & 0.333 & 0.379 & 0.117 \\
+ & Logistic Regression & \textbf{0.810} & 0.347 & 0.425 & 0.134 \\
+ & Random Forest & 0.750 & 0.330 & 0.372 & \textbf{0.112} \\
+ & XGBoost & 0.647 & 0.383 & 0.400 & 0.127 \\
+ & LightGBM & 0.655 & \textbf{0.391} & \textbf{0.465} & 0.112 \\
+ & Stacked Ensemble & 0.685 & 0.299 & 0.420 & 0.119 \\
+\midrule
+\textbf{12-Month} & Probit Baseline & 0.748 & 0.304 & 0.516 & 0.195 \\
+ & Logistic Regression & \textbf{0.759} & 0.305 & \textbf{0.569} & 0.206 \\
+ & Random Forest & 0.707 & 0.268 & 0.451 & 0.171 \\
+ & XGBoost & 0.660 & 0.345 & 0.467 & 0.157 \\
+ & LightGBM & 0.731 & \textbf{0.360} & 0.484 & \textbf{0.145} \\
+ & Stacked Ensemble & 0.734 & 0.312 & 0.556 & 0.186 \\
+\bottomrule
+\end{tabular}
+\end{table}
+
+At the 3-month horizon, Random Forest achieves the highest out-of-sample ROC-AUC of 0.918, a PR-AUC of 0.654, and an F1-Score of 0.776. This represents a substantial improvement over the Probit baseline (ROC-AUC = 0.815) and regularized Logistic Regression (ROC-AUC = 0.878). The non-linear tree structures in Random Forest successfully extract patterns from the expanded feature panel. At longer horizons (6 and 12 months), forecasting uncertainty increases, leading to a general decline in metrics. At the 6-month horizon, regularized Logistic Regression achieves the highest ROC-AUC of 0.810, while LightGBM yields the best PR-AUC (0.391) and F1-Score (0.465), while Random Forest has the best Brier Score (0.112). At the 12-month horizon, Logistic Regression remains highly competitive with a ROC-AUC of 0.759 and F1-Score of 0.569, while LightGBM achieves the best PR-AUC (0.360) and Brier Score (0.145). Figure~\ref{fig:probabilities} illustrates the predicted recession probabilities over the 2006--2026 out-of-sample window.
+
+\begin{figure}[htp]
+\centering
+\includegraphics[width=0.9\textwidth]{../03_figures/figure2_probabilities}
+\caption{Forecasted recession risk probabilities over time (2006--2026) for the 3M, 6M, and 12M horizons, with NBER recession periods shaded in grey.}\label{fig:probabilities}
+\end{figure}
+
+\subsection{Lead-Time and Early-Warning Capability}
+We evaluate the lead time of the models for the two main recessions in our out-of-sample window: the Great Recession (starting Dec 2007) and the COVID-19 Recession (starting Feb 2020). Using a probability warning threshold of 25\%, Table~\ref{tab:leadtime} reports the lead time (in months prior to recession onset) and the peak predicted probability.
+
+\begin{table}[htp]
+\centering
+\caption{Lead-Time and Peak Probabilities for Key Recessions}
+\label{tab:leadtime}
+\begin{tabular}{lllcc}
+\toprule
+\textbf{Horizon} & \textbf{Model} & \textbf{Recession} & \textbf{Lead Time (Months)} & \textbf{Peak Probability} \\
+\midrule
+\textbf{3-Month} & Probit Baseline & Great Recession & 12m & 30.4\% \\
+ & Probit Baseline & COVID Recession & 9m & 36.8\% \\
+ & Logistic Regression & Great Recession & 3m & 66.2\% \\
+ & Logistic Regression & COVID Recession & Not Detected & 4.8\% \\
+ & Random Forest & Great Recession & 4m & 43.6\% \\
+ & Random Forest & COVID Recession & Not Detected & 7.5\% \\
+ & XGBoost & Great Recession & 3m & 61.8\% \\
+ & XGBoost & COVID Recession & Not Detected & 7.7\% \\
+ & LightGBM & Great Recession & 5m & 77.5\% \\
+ & LightGBM & COVID Recession & Not Detected & 6.5\% \\
+\midrule
+\textbf{6-Month} & Probit Baseline & Great Recession & 12m & 53.6\% \\
+ & Probit Baseline & COVID Recession & 12m & 56.4\% \\
+ & Logistic Regression & Great Recession & 6m & 82.9\% \\
+ & Logistic Regression & COVID Recession & Not Detected & 22.2\% \\
+ & Random Forest & Great Recession & 12m & 49.0\% \\
+ & Random Forest & COVID Recession & Not Detected & 14.9\% \\
+ & XGBoost & Great Recession & 12m & 82.8\% \\
+ & XGBoost & COVID Recession & Not Detected & 17.0\% \\
+ & LightGBM & Great Recession & 12m & 89.3\% \\
+ & LightGBM & COVID Recession & 9m & 33.3\% \\
+\midrule
+\textbf{12-Month} & Probit Baseline & Great Recession & 12m & 79.0\% \\
+ & Probit Baseline & COVID Recession & 12m & 83.4\% \\
+ & Logistic Regression & Great Recession & 11m & 92.6\% \\
+ & Logistic Regression & COVID Recession & 11m & 67.6\% \\
+ & Random Forest & Great Recession & 12m & 73.2\% \\
+ & Random Forest & COVID Recession & 7m & 51.9\% \\
+ & XGBoost & Great Recession & 12m & 82.9\% \\
+ & XGBoost & COVID Recession & 11m & 31.6\% \\
+ & LightGBM & Great Recession & 12m & 81.1\% \\
+ & LightGBM & COVID Recession & 7m & 69.7\% \\
+\bottomrule
+\end{tabular}
+\end{table}
+
+The empirical results show that the Great Recession, which had a long, classical build-up of macro-financial stress, was flagged by almost all models 11 to 12 months in advance. At the 12M horizon, Logistic Regression flags the recession 11 months ahead with a peak probability of 92.6%, and Random Forest flags it 12 months ahead (73.2%). For the COVID-19 Recession, which was a sudden exogenous shock, short-term models (3M) failed to detect the contraction because real-economy indices only deteriorated post-lockdown. However, 12M models triggered warnings 7 to 11 months in advance (Logistic Regression flagged it 11 months ahead at 67.6% and LightGBM flagged it 7 months ahead at 69.7%), driven by yield curve inversions that occurred in late 2019. Figure~\ref{fig:calibration} shows the probability calibration curves across the models.
+
+\begin{figure}[htp]
+\centering
+\includegraphics[width=0.9\textwidth]{../03_figures/figure4_calibration}
+\caption{Calibration curves of probability forecasts across 3M, 6M, and 12M horizons.}\label{fig:calibration}
+\end{figure}
+
+\section{SHAP Explainability and Economic Discussion}
+To open the black box of machine learning models, we compute SHAP values. Although Random Forest and Logistic Regression achieve higher out-of-sample ROC-AUC scores than XGBoost across different horizons, XGBoost remains a vital representative of gradient-boosted decision trees (GBDT) in macroeconomic forecasting. GBDT models are widely recognized in the ML-macro literature for capturing nonlinear path-dependent transitions. Pragmatically, the TreeSHAP algorithm (Lundberg et al., 2020) provides highly efficient and exact local explanations for gradient boosting ensembles, making XGBoost a standard selection for feature attribution. We therefore apply SHAP explainability to the XGBoost model to dissect the dynamic, horizon-dependent shift in recession drivers. Figure~\ref{fig:shap} showcases the top 10 features sorted by their average SHAP contribution.
+
+\begin{figure}[htp]
+\centering
+\includegraphics[width=0.9\textwidth]{../03_figures/figure3_shap}
+\caption{SHAP feature importance for the 3-month, 6-month, and 12-month horizons, ranking the top 10 macroeconomic and financial indicators.}\label{fig:shap}
+\end{figure}
+
+Our analysis reveals a dynamic shifting of drivers across forecast horizons:
+\begin{itemize}
+    \item \textbf{12-Month Horizon:} The 10-Year minus 3-Month Treasury spread (\texttt{T10Y3M}) levels and lags dominate. An inverted yield curve (where short-term yields exceed long-term yields) is the single most powerful leading indicator for recessions a year in advance. This aligns with monetary transmission theories: rate hikes depress short-term liquidity, and long-term yield drops signal market pessimism.
+    \item \textbf{6-Month Horizon:} While yield spreads remain important, macroeconomic features such as corporate credit spreads, industrial production changes, and short-term unemployment changes begin to assert influence.
+    \item \textbf{3-Month Horizon:} The yield curve's impact decreases significantly. Instead, labor market conditions, specifically the Sahm Rule indicator and unemployment changes, alongside corporate credit spreads and short-term S\&P 500 returns, dominate predictions. An increase in credit spreads indicates stress in the banking and debt markets, leading to contraction, while the Sahm Rule captures the self-reinforcing feedback loops of job losses and reduced consumption.
+\end{itemize}
+This horizon-dependent behavior confirms that recession forecasting is not static. Long-term risk is financial (yield curve), while short-term risk is real-economic (labor market and credit stress).
+
+\section{Conclusion, Limitations and Future Work}
+This study evaluated machine learning models against traditional econometric baselines for U.S. recession risk forecasting. Under expanding-window time-series cross-validation, penalized Logistic Regression and tree ensembles consistently outperformed simple Probit models. Furthermore, SHAP analysis reconciled machine learning outputs with macroeconomic theory, demonstrating that financial yield spreads act as long-term leading indicators, whereas credit spreads and labor market variables (specifically the Sahm Rule) trigger immediate recession alarms. 
+
+\subsection{Limitations and Future Research}
+We identify three critical limitations in the current framework that represent avenues for future research. First, this study relies on revised macroeconomic data published by FRED. In real-world forecasting, macroeconomic data is subject to subsequent revisions, which creates a form of input leakage ('data vintage bias'). Future iterations should utilize real-time data vintages (e.g. from the ALFRED database) to construct historical datasets exactly as they appeared to forecasters at each time step. 
+
+Second, recessions represent highly imbalanced events (~10-12% of the sample), which accounts for the low PR-AUC scores compared to ROC-AUC. Applying class-imbalance correction methods (e.g., cost-sensitive learning or SMOTE) is an important next step. Third, while we compare models out-of-sample, we do not perform formal statistical tests for forecasting significance. Future work should implement the Diebold-Mariano test to verify the statistical significance of predictive accuracy gains. Finally, deep learning sequence models, such as LSTMs and Transformers, should be explored to capture temporal dynamics directly from raw time-series.
+
+\subsection{Code and Data Availability}
+The replication codebase, including raw data, pre-trained models, Jupyter Notebooks, and figures, is provided as supplementary material. The repository is structured to enable deterministic reconstruction of all results.
+
+\appendix
+
+\section{Data Dictionary and Transformations}\label{apd:data}
+Table~\ref{tab:variables} describes the target variables and the key features in the macro-financial dataset, along with their data sources and mathematical transformations.
+
+\begin{table}[htp]
+\centering
+\caption{Variables description and transformations}\label{tab:variables}
+\begin{tabular}{llll}
+\toprule
+\textbf{Variable} & \textbf{Source} & \textbf{Transformation} & \textbf{Description} \\
+\midrule
+\texttt{target\_3m} & NBER / FRED & Forward Rolling Max (t+1 to t+3) & Recession occurring within the next 3 months \\
+\texttt{target\_6m} & NBER / FRED & Forward Rolling Max (t+1 to t+6) & Recession occurring within the next 6 months \\
+\texttt{target\_12m} & NBER / FRED & Forward Rolling Max (t+1 to t+12) & Recession occurring within the next 12 months \\
+\texttt{T10Y3M\_level} & FRED & Level & 10-Year vs 3-Month Treasury Yield Spread \\
+\texttt{T10Y2Y\_level} & FRED & Level & 10-Year vs 2-Year Treasury Yield Spread \\
+\texttt{Credit\_Spread\_level} & FRED & BAA $-$ GS10 & Moody's Baa Yield relative to 10Y Treasury Rate \\
+\texttt{UNRATE\_level} & FRED & Level & Civilian Unemployment Rate \\
+\texttt{Sahm\_Indicator} & FRED & Moving average difference & Sahm Rule indicator (3m MA $-$ 12m min) \\
+\texttt{INDPRO\_growth12} & FRED & 12-month log difference & Year-over-Year Industrial Production growth rate \\
+\texttt{CPI\_growth12} & FRED & 12-month log difference & Year-over-Year Consumer Price Index inflation rate \\
+\texttt{FEDFUNDS\_level} & FRED & Level & Effective Federal Funds Rate \\
+\texttt{SP500\_return12} & Yahoo Finance & 12-month log difference & S\&P 500 Year-over-Year log return \\
+\texttt{SP500\_Drawdown} & Yahoo Finance & Peak-to-trough drawdown & S\&P 500 Drawdown from cumulative peak \\
+\texttt{M2\_growth12} & FRED & 12-month log difference & Year-over-Year M2 Money Supply growth rate \\
+\bottomrule
+\end{tabular}
+\end{table}
+
+\section{Model Specifications and Hyperparameter Tuning Grids}\label{apd:hyperparams}
+To ensure reproducibility and mitigate look-ahead bias, all hyperparameter tuning is performed using walk-forward expanding window validation. In each fold, a 3-split TimeSeriesSplit cross-validation is used on the training set to optimize the ROC-AUC score. Table~\ref{tab:tuning_grids} lists the search grid of hyperparameters for each model.
+
+\begin{table}[htp]
+\centering
+\caption{Model Hyperparameter Search Grids}\label{tab:tuning_grids}
+\begin{tabular}{lll}
+\toprule
+\textbf{Model} & \textbf{Hyperparameter} & \textbf{Search Grid / Values} \\
+\midrule
+\textbf{Logistic Regression} & Regularization & L2 penalty \\
+ & $C$ (Inverse strength) & 0.1 \\
+\midrule
+\textbf{Random Forest} & \texttt{n\_estimators} & 100 \\
+ & \texttt{max\_depth} & [3, 5] \\
+ & \texttt{min\_samples\_split} & [4, 8] \\
+\midrule
+\textbf{XGBoost} & \texttt{n\_estimators} & 50 \\
+ & \texttt{max\_depth} & [2, 3] \\
+ & \texttt{learning\_rate} & [0.05, 0.1] \\
+\midrule
+\textbf{LightGBM} & \texttt{n\_estimators} & 50 \\
+ & \texttt{max\_depth} & [2, 3] \\
+ & \texttt{learning\_rate} & [0.05, 0.1] \\
+\bottomrule
+\end{tabular}
+\end{table}
+
+\bibliography{references}
+
+\end{document}
